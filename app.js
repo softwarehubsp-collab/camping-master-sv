@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-  const VERSION = '2026.12.12-monstruo-1';
+  const VERSION = '2026.12.13-editorial-2';
   const KEY = 'camping-master-sv-v3';
   const LEGACY_MAP = {"0-0": "item-0001", "0-1": "item-0009", "0-2": "item-0010", "0-5": "item-0019", "0-6": "item-0022", "0-8": "item-0021", "1-0": "item-0037", "1-1": "item-0055", "1-2": "item-0056", "1-5": "item-0046", "1-7": "item-0048", "1-9": "item-0041", "2-2": "item-0152", "3-2": "item-0379", "3-3": "item-0380", "3-4": "item-0325", "3-6": "item-0307", "3-15": "item-0358", "4-1": "item-0470", "4-8": "item-0475", "5-0": "item-0433", "5-1": "item-0439", "5-2": "item-0440", "5-4": "item-0443", "5-6": "item-0457", "6-3": "item-0109", "6-6": "item-0129", "6-7": "item-0134", "7-0": "plan-0041", "7-1": "item-0887", "7-4": "plan-0011", "7-5": "plan-0021", "7-6": "plan-0022", "7-8": "plan-0121", "9-1": "item-0488", "9-2": "item-0490", "9-3": "item-0491", "9-4": "item-0495", "9-5": "item-0026"};
   const DATA = {inventory: [], planning: [], hacks: [], problems: []};
@@ -64,8 +64,11 @@
   });
   function groupBy(items, key) { const groups = new Map(); items.forEach(x => { const name = x[key] || 'Otros'; if (!groups.has(name)) groups.set(name, []); groups.get(name).push(x); }); return groups; }
 
+  const usedPhotos = new Set();
+  const photoAssignments = new Map();
+  function assignPhotos(){ for(const type of ['inventory','planning','hacks','problems']) for(const item of DATA[type]){const p=photos[item.imageFamily];if(!p)continue;const key=p.atlas?`${p.atlas}:${p.x}:${p.y}`:p.path;const source=p.source||key;if(!key||usedPhotos.has(key)||usedPhotos.has(source))continue;usedPhotos.add(key);usedPhotos.add(source);photoAssignments.set(item.id,p);} }
   function setPhoto(el) {
-    const p = photos[el.dataset.family];
+    const p = photoAssignments.get(el.dataset.photoId);
     if (!p) { el.classList.remove('pending-photo'); el.classList.add('unavailable-photo'); return; }
     if (p.atlas) {
       const cols = p.cols || 5, rows = p.rows || 5;
@@ -79,9 +82,9 @@
     for (const e of entries) if (e.isIntersecting) { setPhoto(e.target); photoObserver.unobserve(e.target); }
   }, {rootMargin: '1100px 0px'}) : null;
   function photo(item) {
-    const el = node('span', 'object-photo pending-photo'); el.dataset.family = item.imageFamily;
+    const el = node('span', 'object-photo pending-photo'); el.dataset.family = item.imageFamily; el.dataset.photoId=item.id;
     el.setAttribute('role', 'img'); el.setAttribute('aria-label', `Foto de referencia: ${item.title}`);
-    if (photoObserver) photoObserver.observe(el); else setPhoto(el);
+    if (!photoAssignments.has(item.id)) { el.classList.remove('pending-photo'); el.classList.add('unavailable-photo'); el.removeAttribute('role'); el.removeAttribute('aria-label'); el.append(node('span','photo-needed','Foto individual pendiente')); } else if (photoObserver) photoObserver.observe(el); else setPhoto(el);
     return el;
   }
   function itemCard(item, type) {
@@ -99,13 +102,10 @@
       heading.append(h, node('span','',`${fmt(entries.length)} ${type === 'planning' ? 'revisiones' : 'artículos'}`)); section.append(heading);
       for (const [sub, items] of groupBy(entries,'subcategory')) {
         const subsect = node('section', 'subcategory-block'); subsect.append(node('h4','subcategory-heading',sub)); const row = node('div','priority-layout');
-        for (const priority of ['secundario','principal']) {
-          const part = items.filter(x => x.priority === priority);
-          const group = node('div',`priority-group ${priority}`); const head = node('div','priority-header'); head.append(node('span','',priority === 'principal' ? 'PRINCIPALES' : 'SECUNDARIOS'), node('span','',`${part.length} ${type === 'planning' ? (part.length===1?'tarea':'tareas') : (part.length===1?'artículo':'artículos')}`)); group.append(head);
-          if (part.length) {const grid = node('div','item-grid'); part.forEach(item => grid.append(itemCard(item,type))); group.append(grid);}
-          else group.append(node('div','empty-priority',priority === 'principal' ? 'En este grupo, elegí los extras que te sirvan.' : 'En este grupo, todas las tareas o piezas son principales.'));
-          row.append(group);
-        }
+        const grid = node('div','item-grid unified-grid');
+        const sorted = [...items].sort((a,b)=>Number(a.priority==='principal')-Number(b.priority==='principal'));
+        sorted.forEach(item => {const card=itemCard(item,type);card.classList.add(item.priority==='principal'?'essential':'extra'); const tag=node('span','priority-tag',item.priority==='principal'?'Principal':'Secundario');card.querySelector('.item-info').prepend(tag);grid.append(card);});
+        row.append(grid);
         subsect.append(row); section.append(subsect);
       }
       frag.append(section);
@@ -228,7 +228,7 @@
     try{
       const files=['inventory.json','planning.json','hacks.json','problems.json','photos.json','contacts.json','inventory-sources.json','hacks-sources.json','problems-sources.json'];
       const results=await Promise.all(files.map(getJSON));
-      [DATA.inventory,DATA.planning,DATA.hacks,DATA.problems]=results.slice(0,4);photos=results[4];
+      [DATA.inventory,DATA.planning,DATA.hacks,DATA.problems]=results.slice(0,4);photos=results[4];assignPhotos();
       results.slice(6).flat().forEach(s=>sources.set(s.id,s));
       SECTIONS.forEach(type=>DATA[type].forEach(item=>allItems.set(item.id,item)));
       if (!state.migratedLegacy) {
